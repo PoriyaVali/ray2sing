@@ -41,17 +41,8 @@ var configTypes = map[string]ParserFunc{
 	"xvless://":  VlessXray,
 	"xtrojan://": TrojanXray,
 	"xdirect://": DirectXray,
-	"mieru://":   MieruSingbox,
-	"mierus://":  MieruSingbox,
-	"psiphon://": PsiphonSingbox,
-	"dnstt://":   DnsttSingbox,
 }
 var endpointParsers = map[string]EndpointParserFunc{
-	"wg://":        AWGSingbox,
-	"wireguard://": AWGSingbox,
-	"warp://":      WarpSingbox,
-	"awg://":       AWGSingbox,
-	"[Interface]":  AWGSingboxTxt,
 }
 var xrayConfigTypes = map[string]ParserFunc{
 	"vmess://":  VmessXray,
