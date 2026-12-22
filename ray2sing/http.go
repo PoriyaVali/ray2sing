@@ -6,7 +6,7 @@ import (
 )
 
 func HttpSingbox(url string) (*T.Outbound, error) {
-	u, err := ParseUrl(url, 0)
+	u, err := ParseProxyUrl(url)
 	if err != nil {
 		return nil, err
 	}
@@ -28,8 +28,8 @@ func HttpSingbox(url string) (*T.Outbound, error) {
 	if sni, err := getOneOf(u.Params, "sni"); err == nil {
 		opts.OutboundTLSOptionsContainer.TLS.ServerName = sni
 	}
-	if insecure, err := getOneOf(u.Params, "insecure"); err == nil {
-		opts.OutboundTLSOptionsContainer.TLS.Insecure = insecure != "0"
+	if opts.TLS != nil {
+		opts.TLS.Insecure = isInsecure(u.Params)
 	}
 	if path, err := getOneOf(u.Params, "path"); err == nil {
 		opts.Path = path
@@ -41,7 +41,7 @@ func HttpSingbox(url string) (*T.Outbound, error) {
 }
 
 func HttpsSingbox(url string) (*T.Outbound, error) {
-	u, err := ParseUrl(url, 0)
+	u, err := ParseProxyUrl(url)
 	if err != nil {
 		return nil, err
 	}
@@ -61,9 +61,7 @@ func HttpsSingbox(url string) (*T.Outbound, error) {
 	if sni, err := getOneOf(u.Params, "sni"); err == nil {
 		opts.OutboundTLSOptionsContainer.TLS.ServerName = sni
 	}
-	if insecure, err := getOneOf(u.Params, "insecure"); err == nil {
-		opts.OutboundTLSOptionsContainer.TLS.Insecure = insecure != "0"
-	}
+	opts.TLS.Insecure = isInsecure(u.Params)
 
 	if path, err := getOneOf(u.Params, "path"); err == nil {
 		opts.Path = path

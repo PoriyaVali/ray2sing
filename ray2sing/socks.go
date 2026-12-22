@@ -6,7 +6,7 @@ import (
 )
 
 func SocksSingbox(url string) (*T.Outbound, error) {
-	u, err := ParseUrl(url, 0)
+	u, err := ParseProxyUrl(url)
 	if err != nil {
 		return nil, err
 	}

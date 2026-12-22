@@ -3,7 +3,6 @@ package ray2sing
 //based on https://github.com/XTLS/Xray-core/issues/91
 //todo merge with https://github.com/XTLS/libXray/
 import (
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
@@ -29,67 +28,100 @@ func getTLSOptions(decoded map[string]string) T.OutboundTLSOptionsContainer {
 		return T.OutboundTLSOptionsContainer{TLS: nil}
 	}
 
-	serverName := decoded["sni"]
+	// A link behind a CDN often names the server in host only, and its address
+	// is an IP. Other clients take that for the SNI.
+	serverName := firstOf(decoded, "sni", "peer")
+	if serverName == "" {
+		serverName = firstHost(decoded)
+	}
 	if serverName == "" {
 		serverName = decoded["add"]
 	}
 
-	var ECHOpts *option.OutboundECHOptions
-	valECH, hasECH := decoded["ech"]
-	if hasECH {
-		ECHOpts = &option.OutboundECHOptions{
-			Enabled: true,
-		}
-		if len(valECH) > 5 {
-			if !strings.Contains(valECH, "-----BEGIN ECH CONFIGS-----") {
-				valECH = "-----BEGIN ECH CONFIGS-----\n" + valECH + "\n-----END ECH CONFIGS-----"
-			}
-			ECHOpts.Config = badoption.Listable[string]{valECH}
-		}
-	}
-
-	fp := decoded["fp"]
-	if fp == "" && decoded["security"] == "reality" {
-		fp = "chrome"
-	}
-	insecure, err := getOneOf(decoded, "insecure", "allowinsecure")
-	if err != nil {
-		insecure = "false"
-	}
 	tlsOptions := &option.OutboundTLSOptions{
 		Enabled:    true,
 		ServerName: serverName,
-		Insecure:   insecure == "true" || insecure == "1",
+		Insecure:   isInsecure(decoded),
 		DisableSNI: getOneOfN(decoded, "", "nosni") != "",
-		ECH:        ECHOpts,
+		ECH:        getECHOptions(decoded),
 		// TLSTricks:  getTricksOptions(decoded),
 	}
-	if fp != "" && !tlsOptions.DisableSNI {
-		tlsOptions.UTLS = &option.OutboundUTLSOptions{
-			Enabled:     true,
-			Fingerprint: fp,
+	if !tlsOptions.DisableSNI {
+		tlsOptions.UTLS = getUTLSOptions(decoded["fp"])
+	}
+
+	if security := decoded["security"]; security == "reality" {
+		tlsOptions.Reality = &option.OutboundRealityOptions{
+			Enabled:   true,
+			PublicKey: decoded["pbk"],
+			ShortID:   decoded["sid"],
 		}
 	}
 
-	if alpn, ok := decoded["alpn"]; ok && alpn != "" {
-		net := getOneOfN(decoded, "net")
-		if net == "" {
-			net = getOneOfN(decoded, "type")
-		}
-		if net == "httpupgrade" || net == "ws" || net == "grpc" || net == "h2" {
-			tlsOptions.ALPN = []string{"h2", "http/1.1"}
-		} else {
-			tlsOptions.ALPN = strings.Split(alpn, ",")
-			if getALPNversion(tlsOptions.ALPN) == 3 && getOneOfN(decoded, "", "type") == "xhttp" || getOneOfN(decoded, "", "net") == "xhttp" {
-				tlsOptions.UTLS = nil //TODO utls quic has bug
-			}
-		}
-
+	// getTransportOptions has replaced it for the transports that speak one
+	// version of HTTP only.
+	if alpn := decoded["alpn"]; alpn != "" {
+		tlsOptions.ALPN = strings.Split(alpn, ",")
+	}
+	if net := getTransport(decoded); net == "quic" || net == "xhttp" && isHTTP3(tlsOptions.ALPN) {
+		tlsOptions.UTLS = nil // it does not do QUIC
 	}
 	return T.OutboundTLSOptionsContainer{
 		TLS: tlsOptions,
 	}
 
+}
+
+// getUTLSOptions makes the ClientHello that of a browser: chrome if the link
+// does not say, as in other clients. One that sing-box does not know would have
+// it refuse the whole profile.
+func getUTLSOptions(fingerprint string) *option.OutboundUTLSOptions {
+	fingerprint = strings.ToLower(fingerprint)
+	switch fingerprint {
+	case "chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random", "randomized":
+	default:
+		fingerprint = "chrome"
+	}
+	return &option.OutboundUTLSOptions{
+		Enabled:     true,
+		Fingerprint: fingerprint,
+	}
+}
+
+// getECHOptions reads the ech of a link: the config list itself, or where to
+// ask for it, such as "example.com+https://1.1.1.1/dns-query". sing-box asks its
+// own DNS server. A plus sign in a link may have become a space.
+func getECHOptions(decoded map[string]string) *option.OutboundECHOptions {
+	ech := strings.TrimSpace(decoded["ech"])
+	switch ech {
+	case "", "0", "false":
+		return nil
+	case "1", "true":
+		return &option.OutboundECHOptions{Enabled: true}
+	}
+	options := &option.OutboundECHOptions{Enabled: true}
+	if strings.Contains(ech, "://") {
+		if i := strings.IndexAny(ech, "+ "); i > 0 && i < strings.Index(ech, "://") {
+			options.QueryServerName = ech[:i]
+		}
+		return options
+	}
+	if !strings.Contains(ech, "-----BEGIN ECH CONFIGS-----") {
+		ech = "-----BEGIN ECH CONFIGS-----\n" + strings.ReplaceAll(ech, " ", "+") + "\n-----END ECH CONFIGS-----"
+	}
+	options.Config = badoption.Listable[string]{ech}
+	return options
+}
+
+// getPacketEncoding returns how UDP is carried by VMess and VLESS.
+func getPacketEncoding(decoded map[string]string) string {
+	switch strings.ToLower(decoded["packetencoding"]) {
+	case "none":
+		return ""
+	case "packet", "packetaddr":
+		return "packetaddr"
+	}
+	return "xudp"
 }
 
 func getTricksOptions(decoded map[string]string) *option.TLSTricksOptions {
@@ -154,17 +186,26 @@ func getMuxOptions(decoded map[string]string) *option.OutboundMultiplexOptions {
 	}
 	return &mux
 }
+
+// getTransport returns the name sing-box has for the transport of a link.
+func getTransport(decoded map[string]string) string {
+	net := strings.ToLower(firstOf(decoded, "net", "type"))
+	switch net {
+	case "", "raw", "none":
+		return "tcp"
+	case "h2":
+		return "http"
+	case "splithttp":
+		return "xhttp"
+	}
+	return net
+}
+
 func getTransportOptions(decoded map[string]string) (*option.V2RayTransportOptions, error) {
 	var transportOptions option.V2RayTransportOptions
-	host, net, path := decoded["host"], decoded["net"], decoded["path"]
-	if net == "" {
-		net = decoded["type"]
-	}
+	host, net, path := decoded["host"], getTransport(decoded), decoded["path"]
 	if path == "" {
 		path = decoded["servicename"]
-	}
-	if net == "raw" || net == "" {
-		net = "tcp"
 	}
 	// fmoption.Printf("\n\nheaderType:%s, net:%s, type:%s\n\n", decoded["headerType"], net, decoded["type"])
 	if (decoded["type"] == "http" || decoded["headertype"] == "http") && net == "tcp" {
@@ -180,7 +221,7 @@ func getTransportOptions(decoded map[string]string) (*option.V2RayTransportOptio
 			transportOptions.HTTPOptions.Method = "GET"
 		}
 		if host != "" {
-			transportOptions.HTTPOptions.Host = badoption.Listable[string]{host}
+			transportOptions.HTTPOptions.Host = strings.Split(host, ",")
 		}
 		httpPath := path
 		if httpPath == "" {
@@ -259,126 +300,11 @@ func getTransportOptions(decoded map[string]string) (*option.V2RayTransportOptio
 
 	case "xhttp":
 		transportOptions.Type = C.V2RayTransportTypeXHTTP
-		transportOptions.XHTTPOptions = option.V2RayXHTTPOptions{
-			Mode: getOneOfN(decoded, "auto", "mode"),
-			V2RayXHTTPBaseOptions: option.V2RayXHTTPBaseOptions{
-				Host: host,
-				Path: path,
-			},
+		xhttpOptions, err := getXHTTPOptions(decoded, host, path)
+		if err != nil {
+			return nil, err
 		}
-
-		if extra, ok := decoded["extra"]; ok {
-			x := XHTTPExtra{}
-			err := json.Unmarshal([]byte(extra), &x)
-			if err != nil {
-				return nil, err
-			}
-			transportOptions.XHTTPOptions.V2RayXHTTPBaseOptions = x.V2RayXHTTPBaseOptions
-			if transportOptions.XHTTPOptions.Host == "" {
-				transportOptions.XHTTPOptions.Host = host
-			}
-			if transportOptions.XHTTPOptions.Path == "" {
-				transportOptions.XHTTPOptions.Path = path
-			}
-			if dl := x.DownloadSettings; dl != nil {
-				transportOptions.XHTTPOptions.Download = &option.V2RayXHTTPDownloadOptions{
-					V2RayXHTTPBaseOptions: dl.V2RayXHTTPBaseOptions,
-					ServerOptions: option.ServerOptions{
-						Server:     dl.Address,
-						ServerPort: uint16(dl.Port),
-					},
-				}
-				if transportOptions.XHTTPOptions.Download.Path == "" {
-					transportOptions.XHTTPOptions.Download.Path = path
-				}
-				if dl.Security == "tls" && dl.TLSSettings != nil {
-					transportOptions.XHTTPOptions.Download.TLS = &option.OutboundTLSOptions{
-						Enabled:    true,
-						ALPN:       dl.TLSSettings.ALPN,
-						Insecure:   dl.TLSSettings.Insecure,
-						ServerName: dl.TLSSettings.ServerName,
-					}
-
-					if dl.TLSSettings.Fingerprint != "" && getALPNversion(dl.TLSSettings.ALPN) != 3 {
-						transportOptions.XHTTPOptions.Download.TLS.UTLS = &option.OutboundUTLSOptions{
-							Enabled:     true,
-							Fingerprint: dl.TLSSettings.Fingerprint,
-						}
-					}
-				}
-				if dl.Security == "reality" && dl.REALITYSettings != nil {
-					transportOptions.XHTTPOptions.Download.TLS = &option.OutboundTLSOptions{
-						Enabled: true,
-						Reality: &option.OutboundRealityOptions{
-							Enabled:   true,
-							PublicKey: dl.REALITYSettings.PublicKey,
-							ShortID:   dl.REALITYSettings.ShortId,
-						},
-						ServerName: dl.REALITYSettings.ServerName,
-					}
-					if dl.REALITYSettings.Fingerprint != "" {
-						transportOptions.XHTTPOptions.Download.TLS.UTLS = &option.OutboundUTLSOptions{
-							Enabled:     true,
-							Fingerprint: dl.REALITYSettings.Fingerprint,
-						}
-					}
-				}
-
-			}
-
-		}
-
-		// 	var extraConfig option.V2RayXHTTPBaseOptions
-		// 	err := json.Unmarshal([]byte(extra), &extraConfig)
-		// 	if err != nil {
-		// 		return nil, err
-		// 	}
-		// 	if headers, ok := extraConfig["headers"]; ok {
-		// 		if headersMap, ok := headers.(map[string]string); ok {
-		// 			transportOptions.XHTTPOptions.Headers = make(badoption.HTTPHeader, len(headersMap))
-		// 			for k, v := range headersMap {
-		// 				transportOptions.XHTTPOptions.Headers[k] = badoption.Listable[string]{v}
-		// 			}
-		// 		}
-		// 	}
-		// 	if dlsettings, ok := extraConfig["downloadSettings"]; ok {
-		// 		if dlsettingsMap, ok := dlsettings.(map[string]any); ok {
-		// 			if addr, ok := dlsettingsMap["address"]; ok {
-		// 				if addrs, ok := addr.(string); ok {
-		// 					transportOptions.XHTTPOptions.DownloadServer = addrs
-		// 				}
-		// 			}
-		// 			if port, ok := dlsettingsMap["port"]; ok {
-		// 				if portInt, ok := port.(int); ok {
-		// 					transportOptions.XHTTPOptions.DownloadServerPort = uint16(portInt)
-		// 				} else if portuInt, ok := port.(uint16); ok {
-		// 					transportOptions.XHTTPOptions.DownloadServerPort = portuInt
-		// 				} else if ports, ok := port.(string); ok {
-		// 					transportOptions.XHTTPOptions.DownloadServerPort = toUInt16(ports, 0)
-		// 				}
-		// 			}
-
-		// 		}
-		// 	}
-		// 	if noGRPCHeader, ok := extraConfig["noGRPCHeader"]; ok {
-		// 		if noGRPCHeaderb, ok := noGRPCHeader.(bool); ok {
-		// 			transportOptions.XHTTPOptions.NoGRPCHeader = noGRPCHeaderb
-		// 		}
-		// 	}
-		// 	if noSSEHeader, ok := extraConfig["noSSEHeader"]; ok {
-		// 		if noSSEHeaderb, ok := noSSEHeader.(bool); ok {
-		// 			transportOptions.XHTTPOptions.NoGRPCHeader = noSSEHeaderb
-		// 		}
-		// 	}
-
-		// 	if scMaxBufferedPosts, ok := extraConfig["scMaxBufferedPosts"]; ok {
-		// 		if scMaxBufferedPosti, ok := scMaxBufferedPosts.(int); ok {
-		// 			transportOptions.XHTTPOptions.MaxEachPostBytes = uint64(scMaxBufferedPosti)
-		// 		}
-		// 	}
-
-		// res["extra"] = extraConfig
-		// }
+		transportOptions.XHTTPOptions = *xhttpOptions
 
 	default:
 		return nil, E.New("unknown transport type: " + net)
@@ -386,44 +312,13 @@ func getTransportOptions(decoded map[string]string) (*option.V2RayTransportOptio
 
 	return &transportOptions, nil
 }
-func getALPNversion(s []string) int {
-	if len(s) == 0 {
-		return 1
-	}
-	if s[0] == "h3" {
-		return 3
-	}
-	if s[0] == "h2" {
-		return 2
-	}
-	return 1
+
+// isHTTP3 reports whether xhttp goes over QUIC: as in Xray, if nothing else is
+// offered.
+func isHTTP3(alpn []string) bool {
+	return len(alpn) == 1 && alpn[0] == "h3"
 }
 
-// func getV2RayXHTTPBaseOptions(extraConfig map[string]any) option.V2RayXHTTPBaseOptions {
-// 	opts := option.V2RayXHTTPBaseOptions{}
-// 	if headers, ok := extraConfig["headers"]; ok {
-// 		if headersMap, ok := headers.(map[string]string); ok {
-// 			opts.Headers = headersMap
-// 		}
-// 	}
-
-// 	if noGRPCHeader, ok := extraConfig["noGRPCHeader"]; ok {
-// 		if noGRPCHeaderb, ok := noGRPCHeader.(bool); ok {
-// 			opts.NoGRPCHeader = noGRPCHeaderb
-// 		}
-// 	}
-// 	if noSSEHeader, ok := extraConfig["noSSEHeader"]; ok {
-// 		if noSSEHeaderb, ok := noSSEHeader.(bool); ok {
-// 			opts.NoGRPCHeader = noSSEHeaderb
-// 		}
-// 	}
-
-//		if scMaxBufferedPosts, ok := extraConfig["scMaxBufferedPosts"]; ok {
-//			if scMaxBufferedPosti, ok := scMaxBufferedPosts.(int); ok {
-//				opts.ScMaxBufferedPosts = int64(scMaxBufferedPosti)
-//			}
-//		}
-//	}
 func getDialerOptions(decoded map[string]string) option.DialerOptions {
 	// fragment := getFragmentOptions(decoded)
 	return T.DialerOptions{

@@ -23,6 +23,7 @@ func TestTrojan(t *testing.T) {
 			"tls": {
 			  "enabled": true,
 			  "server_name": "aws-ar-buenosaires-1.f1cflineb.com",
+			  "alpn": "http/1.1",
 			  "utls": {
 				"enabled": true,
 				"fingerprint": "chrome"

@@ -2,8 +2,9 @@ package ray2sing
 
 import (
 	"net/url"
-	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	T "github.com/sagernet/sing-box/option"
 )
@@ -32,6 +33,11 @@ func (u UrlSchema) GetServerOption() T.ServerOptions {
 
 // parseHysteria2 parses a given URL and returns a HysteriaURLData struct.
 func ParseUrl(inputURL string, defaultPort uint16) (*UrlSchema, error) {
+	// The name is whatever somebody typed. It is no reason to refuse the link.
+	inputURL, name, _ := strings.Cut(inputURL, "#")
+	if unescaped, err := url.PathUnescape(name); err == nil {
+		name = unescaped
+	}
 	parsedURL, err := url.Parse(inputURL)
 	if err != nil {
 		return nil, err
@@ -44,23 +50,9 @@ func ParseUrl(inputURL string, defaultPort uint16) (*UrlSchema, error) {
 		Password: getPassword(parsedURL),
 		Hostname: parsedURL.Hostname(),
 		Port:     port,
-		Name:     parsedURL.Fragment,
+		Name:     name,
 		Params:   make(map[string]string),
 	}
-	if isBase64CharsOnly(data.Username) {
-		userInfo, err := decodeBase64IfNeeded(data.Username)
-
-		// fmt.Print(userInfo)
-		if err == nil && isValidChar(userInfo) {
-			// If decoding is successful, use the decoded string
-			userDetails := strings.Split(userInfo, ":")
-			if len(userDetails) == 2 {
-				data.Username = userDetails[0]
-				data.Password = userDetails[1]
-			}
-		}
-	}
-
 	for key, values := range parsedURL.Query() {
 		data.Params[normalizeStr(key)] = strings.Join(values, ",")
 	}
@@ -68,13 +60,35 @@ func ParseUrl(inputURL string, defaultPort uint16) (*UrlSchema, error) {
 	return data, nil
 }
 
+// normalizeStr makes one name of the ways a parameter is written, such as
+// allowInsecure, allow_insecure and allow-insecure: allowinsecure.
 func normalizeStr(ss string) string {
 	s := strings.ToLower(strings.TrimSpace(ss))
 	for _, r := range []string{"_", "-"} {
-		s = strings.ReplaceAll(s, r, " ")
-
+		s = strings.ReplaceAll(s, r, "")
 	}
 	return s
+}
+
+// firstOf returns the first of the parameters that is set.
+func firstOf(params map[string]string, names ...string) string {
+	for _, name := range names {
+		if value := params[name]; value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// firstHost returns the first of the hosts a transport is given.
+func firstHost(params map[string]string) string {
+	host, _, _ := strings.Cut(params["host"], ",")
+	return strings.TrimSpace(host)
+}
+
+// isInsecure reports whether a link has the certificate not verified.
+func isInsecure(params map[string]string) bool {
+	return toBool(params["insecure"], false) || toBool(params["allowinsecure"], false)
 }
 
 func getPassword(u *url.URL) string {
@@ -84,15 +98,22 @@ func getPassword(u *url.URL) string {
 	return ""
 }
 
-var base64CharRegex = regexp.MustCompile(`^[A-Za-z0-9+/=]+$`)
-
-func isBase64CharsOnly(s string) bool {
-	return base64CharRegex.MatchString(s)
+// ParseProxyUrl parses the URL of a SOCKS or HTTP proxy, in which user:password
+// may be in base64.
+func ParseProxyUrl(inputURL string) (*UrlSchema, error) {
+	data, err := ParseUrl(inputURL, 0)
+	if err != nil {
+		return nil, err
+	}
+	if data.Password == "" {
+		userInfo, err := decodeBase64FaultTolerant(data.Username)
+		if err == nil && isPrintable(userInfo) && strings.Contains(userInfo, ":") {
+			data.Username, data.Password, _ = strings.Cut(userInfo, ":")
+		}
+	}
+	return data, nil
 }
 
-var validCharRegex = regexp.MustCompile(`^[A-Za-z0-9+/=_)(: !~@#$%^&*-]+$`)
-
-func isValidChar(s string) bool {
-
-	return validCharRegex.MatchString(s)
+func isPrintable(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
 }

@@ -2,17 +2,19 @@ package ray2sing
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	T "github.com/sagernet/sing-box/option"
 )
 
 type beepassData struct {
 	Server     string `json:"server"`
-	ServerPort string `json:"server_port"`
+	ServerPort any    `json:"server_port"` // a number, or one in quotes
 	Password   string `json:"password"`
 	Method     string `json:"method"`
 	Prefix     string `json:"prefix"`
@@ -25,7 +27,8 @@ func fetchSSConf(parsedURL *url.URL) ([]byte, error) {
 	httpURL := "https://" + parsedURL.Host + parsedURL.Path
 
 	// Make the HTTP request
-	resp, err := http.Get(httpURL)
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Get(httpURL)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +77,7 @@ func BeepassSingbox(beepassUrl string) (*T.Outbound, error) {
 		Options: &T.ShadowsocksOutboundOptions{
 			ServerOptions: T.ServerOptions{
 				Server:     decoded.Server,
-				ServerPort: toUInt16(decoded.ServerPort, 443),
+				ServerPort: toUInt16(fmt.Sprint(decoded.ServerPort), 443),
 			},
 			Method:   decoded.Method,
 			Password: decoded.Password,

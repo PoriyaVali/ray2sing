@@ -1,9 +1,14 @@
 package ray2sing
 
 import (
+	"net/netip"
 	"strconv"
+	"strings"
 
+	C "github.com/sagernet/sing-box/constant"
 	T "github.com/sagernet/sing-box/option"
+	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/json/badoption"
 )
 
 func convertRange(s string) T.WireGuardNoiseRange {
@@ -55,96 +60,65 @@ func defaultWireguardNoiseOptions() T.WireGuardNoiseOptions {
 
 }
 
-// func WiregaurdSingbox(url string) (*T.Endpoint, error) {
-// 	// fmt.Println(url)
-// 	u, err := ParseUrl(url, 0)
-// 	if err != nil {
-// 		return nil, err
-// 	}
-
-// 	peer := T.WireGuardPeer{
-// 		Address: u.Hostname,
-// 		Port:    u.Port,
-// 	}
-// 	opts := T.WireGuardEndpointOptions{
-
-// 		Peers: []T.WireGuardPeer{
-// 			peer,
-// 		},
-// 		Noise: getWireGuardNoise(u.Params),
-// 		// ServerOptions:    u.GetServerOption(),
-
-// 	}
-// 	if pk, err := getOneOf(u.Params, "privatekey", "pk"); err == nil {
-// 		opts.PrivateKey = pk
-// 	}
-
-// 	if pub, err := getOneOf(u.Params, "peerpublickey", "publickey", "pub", "peerpub"); err == nil {
-// 		peer.PublicKey = pub
-// 	}
-
-// 	if psk, err := getOneOf(u.Params, "presharedkey", "psk"); err == nil {
-// 		peer.PreSharedKey = psk
-// 	}
-
-// 	// Parse Workers
-// 	if workerStr, ok := u.Params["workers"]; ok {
-// 		if workers, err := strconv.Atoi(workerStr); err == nil {
-// 			opts.Workers = workers
-// 		}
-// 	}
-
-// 	if mtuStr, ok := u.Params["mtu"]; ok {
-// 		if mtu, err := strconv.ParseUint(mtuStr, 10, 32); err == nil {
-// 			opts.MTU = uint32(mtu)
-// 		}
-// 	}
-// 	if reservedStr, ok := u.Params["reserved"]; ok {
-// 		reservedParts := strings.Split(reservedStr, ",")
-
-// 		for _, part := range reservedParts {
-// 			num, err := strconv.ParseUint(part, 10, 8)
-// 			if err != nil {
-// 				return nil, err // Handle the error appropriately
-// 			}
-// 			peer.Reserved = append(peer.Reserved, uint8(num))
-// 		}
-// 	}
-
-// 	if localAddress, err := getOneOf(u.Params, "localaddress", "ip", "address"); err == nil {
-// 		localAddressParts := strings.Split(localAddress, ",")
-// 		for _, part := range localAddressParts {
-// 			if !strings.Contains(part, "/") {
-// 				part += "/24"
-// 			}
-// 			prefix, err := netip.ParsePrefix(part)
-// 			if err != nil {
-// 				return nil, err // Handle the error appropriately
-// 			}
-// 			opts.Address = append(opts.Address, prefix)
-// 		}
-// 	}
-
-// 	if opts.PrivateKey == "" { //it is warp
-// 		return &T.Endpoint{
-// 			Type: C.TypeWARP,
-// 			Tag:  u.Name,
-// 			Options: &T.WARPEndpointOptions{
-// 				ServerOptions: T.ServerOptions{
-// 					Server:     u.Hostname,
-// 					ServerPort: u.Port,
-// 				},
-// 				UniqueIdentifier: u.Username,
-// 				Noise:            getWireGuardNoise(u.Params),
-// 			},
-// 		}, nil
-// 	}
-// 	out := &T.Endpoint{
-// 		Type: "wireguard",
-// 		Tag:  u.Name,
-
-// 		Options: &opts,
-// 	}
-
-// 	return out, nil
-// }
+// WireguardSingbox reads a WireGuard link. The private key is the username, or
+// a parameter of its own.
+func WireguardSingbox(link string) (*T.Endpoint, error) {
+	u, err := ParseUrl(link, 0)
+	if err != nil {
+		return nil, err
+	}
+	key := func(names ...string) string {
+		// A plus sign of the base64 may have become a space.
+		return strings.ReplaceAll(firstOf(u.Params, names...), " ", "+")
+	}
+	peer := T.WireGuardPeer{
+		Address:      u.Hostname,
+		Port:         u.Port,
+		PublicKey:    key("peerpublickey", "publickey", "peerpk", "pub"),
+		PreSharedKey: key("presharedkey", "psk"),
+		AllowedIPs:   badoption.Listable[netip.Prefix]{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
+	}
+	peer.PersistentKeepaliveInterval = toUInt16(firstOf(u.Params, "keepalive", "persistentkeepalive"), 0)
+	if reserved := u.Params["reserved"]; reserved != "" {
+		for _, part := range strings.Split(reserved, ",") {
+			number, err := strconv.ParseUint(strings.TrimSpace(part), 10, 8)
+			if err != nil {
+				return nil, E.Cause(err, "parse reserved")
+			}
+			peer.Reserved = append(peer.Reserved, uint8(number))
+		}
+	}
+	options := &T.WireGuardEndpointOptions{
+		PrivateKey: u.Username,
+		Workers:    toInt(u.Params["workers"]),
+		MTU:        uint32(toInt(u.Params["mtu"])),
+		Peers:      []T.WireGuardPeer{peer},
+		Noise:      getWireGuardNoise(u.Params, false),
+	}
+	if options.PrivateKey == "" {
+		options.PrivateKey = key("privatekey", "pk")
+	}
+	if options.PrivateKey == "" {
+		return nil, E.New("missing private key")
+	}
+	for _, part := range strings.Split(firstOf(u.Params, "localaddress", "ip", "address"), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(part)
+		if err != nil {
+			address, addressErr := netip.ParseAddr(part)
+			if addressErr != nil {
+				return nil, E.Cause(err, "parse address")
+			}
+			prefix = netip.PrefixFrom(address, address.BitLen())
+		}
+		options.Address = append(options.Address, prefix)
+	}
+	return &T.Endpoint{
+		Type:    C.TypeWireGuard,
+		Tag:     u.Name,
+		Options: options,
+	}, nil
+}

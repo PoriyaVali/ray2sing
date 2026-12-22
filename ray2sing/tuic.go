@@ -4,6 +4,7 @@ import (
 	T "github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/json/badoption"
 
+	"strings"
 	"time"
 )
 
@@ -13,14 +14,15 @@ func TuicSingbox(tuicUrl string) (*T.Outbound, error) {
 		return nil, err
 	}
 	decoded := u.Params
-	valECH, hasECH := decoded["ech"]
-	hasECH = hasECH && (valECH != "0")
-	var ECHOpts *T.OutboundECHOptions
-	ECHOpts = nil
-	if hasECH {
-		ECHOpts = &T.OutboundECHOptions{
-			Enabled: hasECH,
-		}
+	alpn := []string{"h3"}
+	if decoded["alpn"] != "" {
+		alpn = strings.Split(decoded["alpn"], ",")
+	}
+	congestionControl := strings.ToLower(decoded["congestioncontrol"])
+	switch congestionControl {
+	case "cubic", "new_reno", "bbr":
+	default:
+		congestionControl = "" // there are no others
 	}
 	// turnRelay, err := ParseTurnURL(decoded["relay"])
 	// if err != nil {
@@ -33,18 +35,18 @@ func TuicSingbox(tuicUrl string) (*T.Outbound, error) {
 			ServerOptions:     u.GetServerOption(),
 			UUID:              u.Username,
 			Password:          u.Password,
-			CongestionControl: decoded["congestioncontrol"],
+			CongestionControl: congestionControl,
 			UDPRelayMode:      decoded["udprelaymode"],
 			ZeroRTTHandshake:  false,
 			Heartbeat:         badoption.Duration(10 * time.Second),
 			OutboundTLSOptionsContainer: T.OutboundTLSOptionsContainer{
 				TLS: &T.OutboundTLSOptions{
 					Enabled:    true,
-					DisableSNI: decoded["sni"] == "",
+					DisableSNI: decoded["sni"] == "" || decoded["disablesni"] == "1",
 					ServerName: decoded["sni"],
-					Insecure:   decoded["allowinsecure"] == "1" || decoded["insecure"] == "1",
-					ALPN:       []string{"h3", "spdy/3.1"},
-					ECH:        ECHOpts,
+					Insecure:   isInsecure(decoded),
+					ALPN:       alpn,
+					ECH:        getECHOptions(decoded),
 				},
 			},
 			// TurnRelay: turnRelay,

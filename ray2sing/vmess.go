@@ -3,6 +3,7 @@ package ray2sing
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	T "github.com/sagernet/sing-box/option"
 
@@ -10,10 +11,22 @@ import (
 )
 
 func decodeVmess(vmessConfig string) (map[string]string, error) {
-	vmessData := vmessConfig[8:]
+	_, vmessData, _ := strings.Cut(vmessConfig, "://")
+	vmessData, _, _ = strings.Cut(vmessData, "#")
 	decodedData, err := decodeBase64FaultTolerant(vmessData)
 	if err != nil {
-		return nil, err
+		// Xray's form of a link, the same for VMess and VLESS.
+		u, urlErr := ParseUrl(vmessConfig, 443)
+		if urlErr != nil || u.Username == "" {
+			return nil, err
+		}
+		decoded := u.Params
+		decoded["ps"] = u.Name
+		decoded["id"] = u.Username
+		decoded["add"] = u.Hostname
+		decoded["port"] = strconv.Itoa(int(u.Port))
+		decoded["scy"] = decoded["encryption"]
+		return decoded, nil
 	}
 	var data map[string]interface{}
 	err = json.Unmarshal([]byte(decodedData), &data)
@@ -27,6 +40,7 @@ func decodeVmess(vmessConfig string) (map[string]string, error) {
 func convertToStrings(data map[string]interface{}) map[string]string {
 	stringMap := make(map[string]string)
 	for key, value := range data {
+		key = normalizeStr(key)
 		switch v := value.(type) {
 		case string:
 			stringMap[key] = v
@@ -34,7 +48,7 @@ func convertToStrings(data map[string]interface{}) map[string]string {
 			stringMap[key] = strconv.Itoa(int(v))
 		// case map[string]interface{}:
 		// 	stringMap[key] = convertToStrings(v)
-
+		case nil:
 		default:
 			stringMap[key] = fmt.Sprintf("%v", v)
 		}
@@ -54,13 +68,11 @@ func VmessSingbox(vmessURL string) (*T.Outbound, error) {
 	if err != nil {
 		return nil, err
 	}
-	security := "auto"
-	if decoded["scy"] != "" {
-		security = decoded["scy"]
-	}
-	packetEncoding := decoded["packetEncoding"]
-	if packetEncoding == "" {
-		packetEncoding = "xudp"
+	security := strings.ToLower(decoded["scy"])
+	switch security {
+	case "none", "zero", "aes-128-cfb", "aes-128-gcm", "chacha20-poly1305":
+	default:
+		security = "auto"
 	}
 	return &T.Outbound{
 		Tag:  decoded["ps"],
@@ -76,7 +88,7 @@ func VmessSingbox(vmessURL string) (*T.Outbound, error) {
 			AlterId:                     toInt(decoded["aid"]),
 			GlobalPadding:               false,
 			AuthenticatedLength:         true,
-			PacketEncoding:              packetEncoding,
+			PacketEncoding:              getPacketEncoding(decoded),
 			OutboundTLSOptionsContainer: getTLSOptions(decoded),
 			Transport:                   transportOptions,
 			Multiplex:                   getMuxOptions(decoded),
