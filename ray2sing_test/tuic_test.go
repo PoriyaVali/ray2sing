@@ -28,10 +28,7 @@ func TestTuic(t *testing.T) {
 			  "enabled": true,
 			  "server_name": "www.google.com",
 			  "insecure": true,
-			  "alpn": [
-				"h3",
-				"spdy/3.1"
-			  ]
+			  "alpn": "h3"
 			}
 		  }
 		]

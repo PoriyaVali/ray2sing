@@ -21,13 +21,7 @@ func NaiveSingbox(vlessURL string) (*T.Outbound, error) {
 	// fmt.Printf("Port %v deco=%v", port, decoded)
 	tlsOptions := getTLSOptions(decoded)
 	if tlsOptions.TLS != nil {
-		if security := decoded["security"]; security == "reality" {
-			tlsOptions.TLS.Reality = &T.OutboundRealityOptions{
-				Enabled:   true,
-				PublicKey: decoded["pbk"],
-				ShortID:   decoded["sid"],
-			}
-		}
+		tlsOptions.TLS.UTLS = nil // it is Chrome already
 	}
 	uot := T.UDPOverTCPOptions{
 		Enabled: getOneOfN(decoded, "", "uot") != "false" && getOneOfN(decoded, "", "uot") != "0",

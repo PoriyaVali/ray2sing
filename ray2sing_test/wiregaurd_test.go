@@ -8,25 +8,32 @@ import (
 
 func TestWiregaurd(t *testing.T) {
 
-	url := "wg://[server]:222/?pk=[private_key]&local_address=10.0.0.2/24&peer_public_key=[peer_public_key]&pre_shared_key=[pre_shared_key]&workers=[workers]&mtu=[mtu]&reserved=0,0,0"
+	url := "wg://server:222/?pk=cHJpdmF0ZSBrZXkgb2YgdGhlIGNsaWVudCwgMzIgYiE=&local_address=10.0.0.2/24&peer_pk=cHVibGljIGtleSBvZiB0aGUgc2VydmVyLCAzMiBieSE=&pre_shared_key=a2V5IHRoYXQgYm90aCBvZiB0aGVtIGhhdmUgaGVyZSE=&workers=2&mtu=1280&reserved=0,0,0"
 
 	// Define the expected JSON structure
 	expectedJSON := `
 	{
-		"outbounds": [
+		"endpoints": [
 		  {
 			"type": "wireguard",
 			"tag": "wireguard § 0",
-			"local_address": "10.0.0.2/24",
-			"private_key": "[private_key]",
-			"server": "server",
-			"server_port": 222,
-			"peer_public_key": "[peer_public_key]",
-			"pre_shared_key": "[pre_shared_key]",
-			"reserved": "AAAA"
+			"mtu": 1280,
+			"address": "10.0.0.2/24",
+			"private_key": "cHJpdmF0ZSBrZXkgb2YgdGhlIGNsaWVudCwgMzIgYiE=",
+			"peers": [
+			  {
+				"address": "server",
+				"port": 222,
+				"public_key": "cHVibGljIGtleSBvZiB0aGUgc2VydmVyLCAzMiBieSE=",
+				"pre_shared_key": "a2V5IHRoYXQgYm90aCBvZiB0aGVtIGhhdmUgaGVyZSE=",
+				"allowed_ips": ["0.0.0.0/0", "::/0"],
+				"reserved": "AAAA"
+			  }
+			],
+			"workers": 2
 		  }
 		]
-	  }	
+	  }
 	`
 	ray2sing.CheckUrlAndJson(url, expectedJSON, t)
 }

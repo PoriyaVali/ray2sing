@@ -1,75 +1,50 @@
 package ray2sing
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"reflect"
-	"sort"
+	stdJSON "encoding/json"
 	"testing"
 
 	"github.com/sagernet/sing-box/experimental/libbox"
 	T "github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/json"
 )
 
 func CheckUrlAndJson(url string, expectedJSON string, t *testing.T) {
-	configJson, err := Ray2Singbox(libbox.BaseContext(nil), url, false)
+	t.Helper()
+	ctx := libbox.BaseContext(nil)
+	configJson, err := Ray2Singbox(ctx, url, false)
 	if err != nil {
 		t.Fatalf("Error parsing URL: %v", err)
 	}
-
-	// Convert the expected JSON to a comparable Go structure
-	expectedConfig, expectedPretty, err := json2map_prettystr(expectedJSON)
+	expected, err := normalizeConfig(ctx, []byte(expectedJSON))
 	if err != nil {
-		t.Fatalf("Failed to unmarshal expected JSON: %v \n%v", err, expectedPretty)
+		t.Fatalf("Failed to unmarshal expected JSON: %v", err)
 	}
-	config, configPretty, err := json2map_prettystr(string(configJson))
+	config, err := normalizeConfig(ctx, configJson)
 	if err != nil {
-		t.Fatalf("Failed to unmarshal config JSON: %v \n%v", err, configPretty)
+		t.Fatalf("Failed to unmarshal config JSON: %v\n%s", err, configJson)
 	}
-
-	// Compare the actual options with the expected configuration
-	if !reflect.DeepEqual(config, expectedConfig) {
-		t.Errorf("Parsed options do not match expected configuration. Got \n%+v, \n\n =====want====\n%+v", configPretty, expectedPretty)
+	if config != expected {
+		t.Errorf("Parsed options do not match expected configuration. Got\n%s\n\n =====want====\n%s", config, expected)
 	}
 }
 
-func json2map_prettystr(injson string) ([]T.Outbound, string, error) {
-	var conf T.Options
-	if err := conf.UnmarshalJSONContext(context.Background(), []byte(injson)); err != nil {
-		return conf.Outbounds, "", err
-	}
-	if len(conf.Outbounds) == 0 {
-		return conf.Outbounds, "", fmt.Errorf("No outbound")
-	}
-	pp, err := json.MarshalIndent(conf.Outbounds, "", " ")
-	if err != nil {
-		return conf.Outbounds, "", err
-	}
-	return conf.Outbounds, string(pp), nil
-}
-
-func sortedMarshal(data map[string]interface{}) (string, error) {
-	// Create a slice for storing sorted keys
-	var keys []string
-	for k := range data {
-		keys = append(keys, k)
-	}
-
-	// Sort the keys
-	sort.Strings(keys)
-
-	// Create a new map to hold sorted data
-	sortedData := make(map[string]interface{}, len(data))
-	for _, k := range keys {
-		sortedData[k] = data[k]
-	}
-
-	// Marshal the sorted map with indentation
-	jsonBytes, err := json.MarshalIndent(sortedData, "", "  ")
+// normalizeConfig writes a config the way sing-box itself does, so that two of
+// them can be compared.
+func normalizeConfig(ctx context.Context, content []byte) (string, error) {
+	config, err := json.UnmarshalExtendedContext[T.Options](ctx, content)
 	if err != nil {
 		return "", err
 	}
-
-	return string(jsonBytes), nil
+	normalized, err := json.MarshalContext(ctx, config)
+	if err != nil {
+		return "", err
+	}
+	var indented bytes.Buffer
+	if err = stdJSON.Indent(&indented, normalized, "", "  "); err != nil {
+		return "", err
+	}
+	return indented.String(), nil
 }

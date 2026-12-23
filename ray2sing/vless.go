@@ -1,6 +1,8 @@
 package ray2sing
 
 import (
+	"strings"
+
 	T "github.com/sagernet/sing-box/option"
 )
 
@@ -16,20 +18,12 @@ func VlessSingbox(vlessURL string) (*T.Outbound, error) {
 		return nil, err
 	}
 
-	tlsOptions := getTLSOptions(decoded)
-	if tlsOptions.TLS != nil {
-		if security := decoded["security"]; security == "reality" {
-			tlsOptions.TLS.Reality = &T.OutboundRealityOptions{
-				Enabled:   true,
-				PublicKey: decoded["pbk"],
-				ShortID:   decoded["sid"],
-			}
-		}
-	}
-
-	packetEncoding := decoded["packetencoding"]
-	if packetEncoding == "" {
-		packetEncoding = "xudp"
+	packetEncoding := getPacketEncoding(decoded)
+	// There is one flow by now. The suffix of xtls-rprx-vision-udp443 tells Xray
+	// to let QUIC through, which sing-box always does.
+	var flow string
+	if strings.HasPrefix(decoded["flow"], "xtls-rprx-vision") {
+		flow = "xtls-rprx-vision"
 	}
 
 	return &T.Outbound{
@@ -40,8 +34,8 @@ func VlessSingbox(vlessURL string) (*T.Outbound, error) {
 			ServerOptions:               u.GetServerOption(),
 			UUID:                        u.Username,
 			PacketEncoding:              &packetEncoding,
-			Flow:                        decoded["flow"],
-			OutboundTLSOptionsContainer: tlsOptions,
+			Flow:                        flow,
+			OutboundTLSOptionsContainer: getTLSOptions(decoded),
 			Transport:                   transportOptions,
 			Multiplex:                   getMuxOptions(decoded),
 		},

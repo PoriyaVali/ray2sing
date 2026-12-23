@@ -10,6 +10,15 @@ func TrojanSingbox(trojanURL string) (*T.Outbound, error) {
 		return nil, err
 	}
 	decoded := u.Params
+	// The protocol is made to run inside TLS, and its links did not use to say so.
+	if decoded["security"] == "" {
+		decoded["security"] = "tls"
+	}
+
+	password := u.Username
+	if u.Password != "" {
+		password += ":" + u.Password
+	}
 
 	transportOptions, err := getTransportOptions(decoded)
 	if err != nil {
@@ -22,7 +31,7 @@ func TrojanSingbox(trojanURL string) (*T.Outbound, error) {
 		Options: &T.TrojanOutboundOptions{
 			DialerOptions:               getDialerOptions(decoded),
 			ServerOptions:               u.GetServerOption(),
-			Password:                    u.Username,
+			Password:                    password,
 			OutboundTLSOptionsContainer: getTLSOptions(decoded),
 			Transport:                   transportOptions,
 			Multiplex:                   getMuxOptions(decoded),

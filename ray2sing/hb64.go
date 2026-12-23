@@ -29,18 +29,13 @@ func looksLikeBase64(s string) bool {
 func decodeBase64FaultTolerant(raw string) (string, error) {
 
 	raw = strings.TrimSpace(raw)
-	if m := len(raw) % 4; m != 0 {
-		raw += strings.Repeat("=", 4-m)
-	}
+	// Subscriptions come in lines of 76 characters too.
+	encoded := strings.TrimRight(strings.NewReplacer("\r", "", "\n", "").Replace(raw), "=")
 
-	// Try URL-safe decoding
-	data, err := base64.StdEncoding.DecodeString(raw)
-	if err == nil {
-		return string(data), nil
+	data, err := base64.RawStdEncoding.DecodeString(encoded)
+	if err != nil {
+		data, err = base64.RawURLEncoding.DecodeString(encoded)
 	}
-
-	// Fallback to standard
-	data, err = base64.URLEncoding.DecodeString(raw)
 	if err != nil {
 		return raw, err
 	}

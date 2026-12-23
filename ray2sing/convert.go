@@ -43,6 +43,8 @@ var configTypes = map[string]ParserFunc{
 	"xdirect://": DirectXray,
 }
 var endpointParsers = map[string]EndpointParserFunc{
+	"wg://":        WireguardSingbox,
+	"wireguard://": WireguardSingbox,
 }
 var xrayConfigTypes = map[string]ParserFunc{
 	"vmess://":  VmessXray,
@@ -190,6 +192,9 @@ func GenerateConfigLite(input string, useXrayWhenPossible bool) (*option.Options
 
 func Ray2Singbox(ctx context.Context, configs string, useXrayWhenPossible bool) (out []byte, err error) {
 	convertedData, err := Ray2SingboxOptions(ctx, configs, useXrayWhenPossible)
+	if err != nil {
+		return nil, err
+	}
 	// err = libbox.CheckConfigOptions(convertedData)
 	// if err != nil {
 	// 	return nil, err

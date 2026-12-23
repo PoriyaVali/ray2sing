@@ -30,7 +30,10 @@ func SSHSingbox(sshURL string) (*T.Outbound, error) {
 		privkeys[i] = strings.ReplaceAll(privkeys[i], suffix, "\n"+suffix)
 	}
 
-	hostkeys := strings.Split(decoded["hk"], ",")
+	var hostkeys []string
+	if decoded["hk"] != "" { // an empty one is not a key
+		hostkeys = strings.Split(decoded["hk"], ",")
+	}
 
 	result := T.Outbound{
 		Type: "ssh",
